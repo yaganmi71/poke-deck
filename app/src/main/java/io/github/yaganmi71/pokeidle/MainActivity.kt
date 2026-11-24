@@ -5,59 +5,57 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.ViewGroup
+import android.widget.FrameLayout
 
 class MainActivity : Activity() {
 
-    private lateinit var web: WebView
+    private lateinit var container: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
+    private var visible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun onReceivedError(
-                    view: WebView,
-                    request: WebResourceRequest,
-                    error: WebResourceError
-                ) {
-                    // Se a página cair, tenta recarregar sozinha depois de um tempo.
-                    if (request.isForMainFrame) {
-                        handler.postDelayed({ view.loadUrl(GAME_URL) }, RELOAD_DELAY_MS)
-                    }
-                }
-            }
-        }
-        setContentView(web)
-        web.loadUrl(GAME_URL)
-
+        container = FrameLayout(this)
+        setContentView(container)
         startForegroundService(Intent(this, KeepAliveService::class.java))
-    }
-
-    override fun onPause() {
-        super.onPause()
-        // Não chamamos web.onPause(), assim o JS do jogo continua com a tela desligada.
-        web.resumeTimers()
     }
 
     override fun onResume() {
         super.onResume()
-        web.resumeTimers()
+        visible = true
+        KeepAliveService.onChanged = { attachWebView() }
+        attachWebView()
+    }
+
+    override fun onPause() {
+        // Tira o WebView da tela, mas ele continua vivo dentro do serviço.
+        visible = false
+        KeepAliveService.onChanged = null
+        container.removeAllViews()
+        super.onPause()
+    }
+
+    private fun attachWebView() {
+        val web = KeepAliveService.webView
+        if (web == null) {
+            // O serviço ainda está iniciando: tenta de novo daqui a pouco.
+            if (visible) handler.postDelayed({ attachWebView() }, 300)
+            return
+        }
+        (web.parent as? ViewGroup)?.removeView(web)
+        container.removeAllViews()
+        container.addView(
+            web,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 
     override fun onBackPressed() {
         // Voltar só manda o app para o fundo, sem fechar o jogo.
         moveTaskToBack(true)
-    }
-
-    companion object {
-        const val GAME_URL = "https://pokeidle.io/app"
-        const val RELOAD_DELAY_MS = 15_000L
     }
 }
