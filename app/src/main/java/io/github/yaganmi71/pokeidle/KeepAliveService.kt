@@ -5,9 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -20,20 +22,43 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import org.json.JSONObject
 
 class KeepAliveService : Service() {
 
+    private data class PageState(
+        val dot: String,
+        val label: String,
+        val outro: Boolean,
+        val xp: String,
+        val gold: String,
+        val lucro: String
+    ) {
+        val sig: String get() = if (xp.isBlank() && gold.isBlank() && lucro.isBlank()) "" else "$xp|$gold|$lucro"
+    }
+
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var nm: NotificationManager
 
-    // Controle de queda de conexão.
-    private var disconnectedAtMs = -1L
-    private var reloadedForThisDrop = false
+    // Último estado lido da página e quando.
+    private var latestState: PageState? = null
+    private var latestStateAtMs = 0L
 
-    // Último momento em que recebemos qualquer dado válido da página.
-    private var lastDataMs = SystemClock.elapsedRealtime()
-    private var noDataWarned = false
+    // Progresso: quando os números (XP/gold) mudaram pela última vez.
+    private var lastSig = ""
+    private var lastProgressMs = SystemClock.elapsedRealtime()
+
+    // Queda de conexão.
+    private var netErrorAtMs = -1L
+    private var dropSinceMs = -1L
+    private var lastReloadMs = -RELOAD_GAP_MS
+
+    // Alertas.
+    private var lastAlertProblem: String? = null
+    private var lastAlertMs = 0L
+    private var lastText = ""
 
     private val openAppIntent by lazy {
         PendingIntent.getActivity(
@@ -44,11 +69,13 @@ class KeepAliveService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            process()
             webView?.evaluateJavascript(VISIBILITY_JS, null)
-            webView?.evaluateJavascript(STATUS_JS) { raw ->
-                handleStatus(raw?.removeSurrounding("\"") ?: "")
+            webView?.evaluateJavascript(AUDIO_JS, null)
+            webView?.evaluateJavascript(STATE_JS) { raw ->
+                latestState = parseState(raw)
+                latestStateAtMs = SystemClock.elapsedRealtime()
             }
-            checkTimers()
             handler.postDelayed(this, UPDATE_MS)
         }
     }
@@ -60,6 +87,13 @@ class KeepAliveService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "PokeIdle", NotificationManager.IMPORTANCE_LOW)
         )
+        nm.createNotificationChannel(
+            NotificationChannel(ALERT_CHANNEL_ID, "Alertas da caça", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 400)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
 
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, buildNotification("Caçando..."),
@@ -70,9 +104,18 @@ class KeepAliveService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pokeidle:cpu")
             .apply { setReferenceCounted(false); acquire() }
 
+        acquireWifiLock()
+
         webView = createWebView()
         onChanged?.invoke()
         handler.postDelayed(tick, UPDATE_MS)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "pokeidle:wifi")
+            .apply { setReferenceCounted(false); acquire() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -82,37 +125,103 @@ class KeepAliveService : Service() {
         webView?.destroy()
         webView = null
         wakeLock?.takeIf { it.isHeld }?.release()
+        wifiLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun handleStatus(status: String) {
-        if (status.isNotBlank()) {
-            lastDataMs = SystemClock.elapsedRealtime()
-            noDataWarned = false
-            disconnectedAtMs = -1L
-            reloadedForThisDrop = false
-            updateNotification(status)
+    private fun parseState(raw: String?): PageState? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return try {
+            val o = JSONObject(raw)
+            PageState(
+                dot = o.optString("dot", "?"),
+                label = o.optString("label", ""),
+                outro = o.optBoolean("outro", false),
+                xp = o.optString("xp", ""),
+                gold = o.optString("gold", ""),
+                lucro = o.optString("lucro", "")
+            )
+        } catch (e: Exception) {
+            null
         }
     }
 
-    private fun checkTimers() {
+    private fun process() {
         val now = SystemClock.elapsedRealtime()
+        // Se a página parou de responder ao script, trata como sem dados.
+        val state = latestState?.takeIf { now - latestStateAtMs < STATE_MAX_AGE_MS }
 
-        // Queda de conexão: espera 45s para o jogo reconectar sozinho antes de recarregar.
-        if (disconnectedAtMs > 0 && !reloadedForThisDrop &&
-            now - disconnectedAtMs >= RECONNECT_WAIT_MS
-        ) {
-            reloadedForThisDrop = true
-            updateNotification("Conexão caiu. Recarregando...")
+        if (state != null && state.sig.isNotBlank()) {
+            if (state.sig != lastSig) {
+                lastSig = state.sig
+                lastProgressMs = now
+            }
+            netErrorAtMs = -1L
+        }
+
+        val dot = state?.dot ?: "?"
+        val gray = dot == "cinza" || (dot == "?" && state?.label == "fora")
+
+        // Queda de conexão: erro de rede na página ou bolinha vermelha.
+        val dropping = netErrorAtMs > 0 || dot == "vermelho"
+        if (dropping) {
+            if (dropSinceMs < 0) dropSinceMs = now
+        } else {
+            dropSinceMs = -1L
+        }
+        val dropFor = if (dropSinceMs > 0) now - dropSinceMs else 0L
+
+        // Espera 45s para o jogo reconectar sozinho; se não voltar, recarrega (no máximo a cada 3 min).
+        if (dropping && dropFor >= RECONNECT_WAIT_MS && now - lastReloadMs >= RELOAD_GAP_MS) {
+            lastReloadMs = now
+            netErrorAtMs = -1L
+            lastProgressMs = now
             webView?.loadUrl(GAME_URL)
         }
 
-        // Sem nenhum dado por 3 minutos: só avisa, não faz nada sozinho.
-        if (!noDataWarned && now - lastDataMs >= NO_DATA_WARNING_MS) {
-            noDataWarned = true
-            updateNotification("Sem dados há 3 min. Toque para verificar.")
+        val problem: String? = when {
+            state?.outro == true -> "Conta aberta em outro lugar"
+            dropping && dropFor >= RECONNECT_WAIT_MS -> "Conexão caiu"
+            !dropping && gray -> "Fora da caça"
+            !dropping && now - lastProgressMs >= STALL_MS -> "Sem progresso há 3 min"
+            else -> null
+        }
+        val waiting = dropping && dropFor < RECONNECT_WAIT_MS
+
+        val xp = state?.xp.orEmpty()
+        val gold = state?.gold.orEmpty()
+        val lucro = state?.lucro.orEmpty()
+        val stats = buildList {
+            if (xp.isNotBlank()) add("XP $xp")
+            if (gold.isNotBlank()) add("Gold $gold") else if (lucro.isNotBlank()) add("Lucro $lucro")
+        }.joinToString(" · ")
+
+        val text = when {
+            problem != null -> "ATENÇÃO: $problem"
+            waiting -> "Reconectando..."
+            stats.isNotBlank() -> stats
+            else -> "Caçando..."
+        }
+        if (text != lastText) {
+            lastText = text
+            nm.notify(NOTIFICATION_ID, buildNotification(text))
+        }
+
+        maybeAlert(problem, now)
+    }
+
+    // Alerta com som e vibração: uma vez por problema, e de novo a cada 10 min se continuar.
+    private fun maybeAlert(problem: String?, now: Long) {
+        if (problem == null) {
+            lastAlertProblem = null
+            return
+        }
+        if (problem != lastAlertProblem || now - lastAlertMs >= ALERT_REPEAT_MS) {
+            lastAlertProblem = problem
+            lastAlertMs = now
+            nm.notify(ALERT_ID, buildAlert(problem))
         }
     }
 
@@ -120,6 +229,7 @@ class KeepAliveService : Service() {
         return WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     view.evaluateJavascript(VISIBILITY_JS, null)
@@ -127,6 +237,7 @@ class KeepAliveService : Service() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     view.evaluateJavascript(VISIBILITY_JS, null)
+                    view.evaluateJavascript(AUDIO_JS, null)
                 }
 
                 override fun onReceivedError(
@@ -134,10 +245,8 @@ class KeepAliveService : Service() {
                     request: WebResourceRequest,
                     error: WebResourceError
                 ) {
-                    if (request.isForMainFrame && disconnectedAtMs < 0) {
-                        disconnectedAtMs = SystemClock.elapsedRealtime()
-                        reloadedForThisDrop = false
-                        updateNotification("Conexão caiu. Aguardando reconectar...")
+                    if (request.isForMainFrame && netErrorAtMs < 0) {
+                        netErrorAtMs = SystemClock.elapsedRealtime()
                     }
                 }
 
@@ -156,13 +265,9 @@ class KeepAliveService : Service() {
     private fun recreateWebView() {
         webView?.destroy()
         webView = createWebView()
-        disconnectedAtMs = -1L
-        reloadedForThisDrop = false
+        netErrorAtMs = -1L
+        lastProgressMs = SystemClock.elapsedRealtime()
         onChanged?.invoke()
-    }
-
-    private fun updateNotification(text: String) {
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun buildNotification(text: String): Notification =
@@ -177,19 +282,35 @@ class KeepAliveService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
+    private fun buildAlert(problem: String): Notification =
+        NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle("PokeIdle: atenção")
+            .setContentText(problem)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentIntent(openAppIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
     companion object {
         var webView: WebView? = null
         var onChanged: (() -> Unit)? = null
 
         const val GAME_URL = "https://pokeidle.io/app"
         const val UPDATE_MS = 10_000L
+        const val STATE_MAX_AGE_MS = 30_000L
         const val RECONNECT_WAIT_MS = 45_000L
-        const val NO_DATA_WARNING_MS = 180_000L
+        const val RELOAD_GAP_MS = 180_000L
+        const val STALL_MS = 180_000L
+        const val ALERT_REPEAT_MS = 600_000L
 
         private const val CHANNEL_ID = "pokeidle_keepalive"
+        private const val ALERT_CHANNEL_ID = "pokeidle_alerts"
         private const val NOTIFICATION_ID = 1
+        private const val ALERT_ID = 2
 
-        // Faz a página se reportar como visível, para o jogo não pausar com a tela apagada.
+        // Faz a página se reportar como visível.
         private const val VISIBILITY_JS = """
             (function () {
               try {
@@ -207,26 +328,84 @@ class KeepAliveService : Service() {
             })();
         """
 
-        private const val STATUS_JS = """
+        // Áudio quase inaudível (30 Hz, volume baixíssimo) para a página contar como "tocando áudio".
+        private const val AUDIO_JS = """
             (function () {
-              var t = document.body ? document.body.innerText : '';
-              var lines = t.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
-              function val(label) {
-                var i = lines.findIndex(function (l) { return l.toLowerCase() === label; });
-                return i >= 0 && lines[i + 1] ? lines[i + 1] : null;
-              }
-              var parts = [];
-              var xp = val('xp treinador');
-              if (xp) parts.push('XP ' + xp);
-              var gold = val('gold');
-              if (gold) parts.push('Gold ' + gold);
-              else {
-                var lucro = val('lucro líquido');
-                if (lucro) parts.push('Lucro ' + lucro);
-              }
-              if (t.toLowerCase().indexOf('fora da caça') >= 0) parts.push('(fora da caça)');
-              return parts.join(' · ');
-            })()
+              try {
+                var AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                if (!window.__pokeidleAudio) {
+                  var ctx = new AC();
+                  var osc = ctx.createOscillator();
+                  var gain = ctx.createGain();
+                  osc.frequency.value = 30;
+                  gain.gain.value = 0.003;
+                  osc.connect(gain);
+                  gain.connect(ctx.destination);
+                  osc.start();
+                  window.__pokeidleAudio = ctx;
+                }
+                if (window.__pokeidleAudio.state === 'suspended') window.__pokeidleAudio.resume();
+              } catch (e) {}
+            })();
+        """
+
+        // Lê a bolinha (verde/cinza/vermelho), o texto de status e os números da tela.
+        private const val STATE_JS = """
+            (function () {
+              try {
+                var body = document.body;
+                if (!body) return null;
+                var text = body.innerText || '';
+                var lower = text.toLowerCase();
+                var lines = text.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+                function val(label) {
+                  var i = lines.findIndex(function (l) { return l.toLowerCase() === label; });
+                  return i >= 0 && lines[i + 1] ? lines[i + 1] : '';
+                }
+                function isDot(el) {
+                  var r = el.getBoundingClientRect();
+                  if (r.width < 6 || r.width > 26 || Math.abs(r.width - r.height) > 3) return false;
+                  var cs = getComputedStyle(el);
+                  var rad = cs.borderTopLeftRadius || '0';
+                  var n = parseFloat(rad) || 0;
+                  var round = rad.indexOf('%') >= 0 ? n >= 50 : n >= r.width / 2 - 1;
+                  var bg = cs.backgroundColor || '';
+                  return round && bg !== '' && bg !== 'transparent' && bg.indexOf('rgba(0, 0, 0, 0)') < 0;
+                }
+                function classify(bg) {
+                  var m = bg.match(/\d+(\.\d+)?/g);
+                  if (!m || m.length < 3) return '?';
+                  var r = +m[0], g = +m[1], b = +m[2];
+                  if (g > r + 25 && g > b + 25) return 'verde';
+                  if (r > g + 60 && r > b + 60) return 'vermelho';
+                  return 'cinza';
+                }
+                var dot = '?';
+                var all = Array.prototype.slice.call(body.querySelectorAll('*'));
+                var anchor = all.find(function (e) {
+                  return e.children.length === 0 && /^sess[ãa]o/i.test((e.textContent || '').trim());
+                });
+                var node = anchor;
+                for (var k = 0; k < 4 && node && dot === '?'; k++) {
+                  node = node.parentElement;
+                  if (!node) break;
+                  var inner = node.querySelectorAll('*');
+                  for (var j = 0; j < inner.length; j++) {
+                    if (isDot(inner[j])) { dot = classify(getComputedStyle(inner[j]).backgroundColor); break; }
+                  }
+                }
+                var label = lower.indexOf('fora da caça') >= 0 ? 'fora' : (lower.indexOf('caçando') >= 0 ? 'cacando' : '');
+                return {
+                  dot: dot,
+                  label: label,
+                  outro: lower.indexOf('conta aberta em outro lugar') >= 0,
+                  xp: val('xp treinador'),
+                  gold: val('gold'),
+                  lucro: val('lucro líquido')
+                };
+              } catch (e) { return null; }
+            })();
         """
     }
 }
