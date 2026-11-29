@@ -8,7 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="PokeIdle"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="Poke Idle Keeper"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
