@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -42,6 +43,9 @@ class KeepAliveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var nm: NotificationManager
 
+    // Quando o usuário pede para sair, o processo inteiro é encerrado no final.
+    private var exiting = false
+
     // Último estado lido da página e quando.
     private var latestState: PageState? = null
     private var latestStateAtMs = 0L
@@ -63,6 +67,14 @@ class KeepAliveService : Service() {
     private val openAppIntent by lazy {
         PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private val stopIntent by lazy {
+        PendingIntent.getService(
+            this, 1,
+            Intent(this, KeepAliveService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
     }
@@ -118,15 +130,35 @@ class KeepAliveService : Service() {
             .apply { setReferenceCounted(false); acquire() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    // Pedido de saída: tira as notificações e para o serviço. O processo é encerrado no onDestroy.
+    private fun shutdown() {
+        exiting = true
+        handler.removeCallbacksAndMessages(null)
+        nm.cancel(ALERT_ID)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        webView?.destroy()
+        webView?.let { w ->
+            (w.parent as? ViewGroup)?.removeView(w)
+            w.destroy()
+        }
         webView = null
         wakeLock?.takeIf { it.isHeld }?.release()
         wifiLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()
+        // Se foi pedido para sair, encerra o processo inteiro, como "forçar parada".
+        if (exiting) android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -276,6 +308,7 @@ class KeepAliveService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(openAppIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Sair", stopIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -296,6 +329,8 @@ class KeepAliveService : Service() {
     companion object {
         var webView: WebView? = null
         var onChanged: (() -> Unit)? = null
+
+        const val ACTION_STOP = "io.github.yaganmi71.pokeidle.STOP"
 
         const val GAME_URL = "https://pokeidle.io/app"
         const val UPDATE_MS = 10_000L
