@@ -29,20 +29,26 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        // Tira o WebView da tela, mas ele continua vivo dentro do serviço.
+        // Não tira mais o WebView aqui, para não piscar ao desbloquear.
         visible = false
         KeepAliveService.onChanged = null
-        container.removeAllViews()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        // Solta o WebView só quando a tela do app é destruída, para o serviço poder reaproveitá-lo.
+        container.removeAllViews()
+        super.onDestroy()
     }
 
     private fun attachWebView() {
         val web = KeepAliveService.webView
         if (web == null) {
-            // O serviço ainda está iniciando: tenta de novo daqui a pouco.
             if (visible) handler.postDelayed({ attachWebView() }, 300)
             return
         }
+        // Se já está nesta tela, não mexe: é isso que evita a piscada.
+        if (web.parent === container) return
         (web.parent as? ViewGroup)?.removeView(web)
         container.removeAllViews()
         container.addView(
@@ -55,7 +61,6 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        // Voltar só manda o app para o fundo, sem fechar o jogo.
         moveTaskToBack(true)
     }
 }
