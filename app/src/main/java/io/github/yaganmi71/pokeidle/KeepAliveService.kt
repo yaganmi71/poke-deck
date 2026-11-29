@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
@@ -77,6 +79,15 @@ class KeepAliveService : Service() {
             Intent(this, KeepAliveService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+    }
+
+    // Ícone grande da notificação (se por algum motivo não carregar, a notificação sai sem ele).
+    private val largeIcon: Bitmap? by lazy {
+        try {
+            BitmapFactory.decodeResource(resources, R.drawable.ic_notif_large)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private val tick = object : Runnable {
@@ -226,8 +237,8 @@ class KeepAliveService : Service() {
         val gold = state?.gold.orEmpty()
         val lucro = state?.lucro.orEmpty()
         val stats = buildList {
-            if (xp.isNotBlank()) add("XP $xp")
-            if (gold.isNotBlank()) add("Gold $gold") else if (lucro.isNotBlank()) add("Lucro $lucro")
+            if (xp.isNotBlank()) add("XP $xp ✨")
+            if (gold.isNotBlank()) add("Gold $gold 🪙") else if (lucro.isNotBlank()) add("Lucro $lucro 🪙")
         }.joinToString(" · ")
 
         val text = when {
@@ -302,11 +313,15 @@ class KeepAliveService : Service() {
         onChanged?.invoke()
     }
 
+    // Notificação fixa: fundo marrom, ícone novo, título e uma linha com os números.
     private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Poke Idle Keeper")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setLargeIcon(largeIcon)
+            .setColor(Color.parseColor("#A8523B"))
+            .setColorized(true)
             .setContentIntent(openAppIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Sair", stopIntent)
             .setOngoing(true)
