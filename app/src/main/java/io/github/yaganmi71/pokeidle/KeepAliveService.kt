@@ -85,7 +85,7 @@ class KeepAliveService : Service() {
 
         nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "PokeIdle", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Poke Idle Keeper", NotificationManager.IMPORTANCE_LOW)
         )
         nm.createNotificationChannel(
             NotificationChannel(ALERT_CHANNEL_ID, "Alertas da caça", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -272,7 +272,7 @@ class KeepAliveService : Service() {
 
     private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("PokeIdle")
+            .setContentTitle("Poke Idle Keeper")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(openAppIntent)
@@ -284,7 +284,7 @@ class KeepAliveService : Service() {
 
     private fun buildAlert(problem: String): Notification =
         NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-            .setContentTitle("PokeIdle: atenção")
+            .setContentTitle("Poke Idle Keeper: atenção")
             .setContentText(problem)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentIntent(openAppIntent)
