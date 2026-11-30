@@ -61,6 +61,9 @@ class KeepAliveService : Service() {
     private var dropSinceMs = -1L
     private var lastReloadMs = -RELOAD_GAP_MS
 
+    // Fora da caça (bolinha cinza): desde quando está assim.
+    private var graySinceMs = -1L
+
     // Alertas.
     private var lastAlertProblem: String? = null
     private var lastAlertMs = 0L
@@ -221,13 +224,34 @@ class KeepAliveService : Service() {
             lastReloadMs = now
             netErrorAtMs = -1L
             lastProgressMs = now
+            graySinceMs = -1L
+            latestState = null
+            webView?.loadUrl(GAME_URL)
+        }
+
+        // Fora da caça (bolinha cinza): conta há quanto tempo está assim.
+        if (gray && !dropping) {
+            if (graySinceMs < 0) graySinceMs = now
+        } else {
+            graySinceMs = -1L
+        }
+        val grayFor = if (graySinceMs > 0) now - graySinceMs else 0L
+
+        // Ficou 60s fora da caça: dá F5 (recarrega a página), no máximo uma vez a cada 5 min.
+        if (graySinceMs > 0 && grayFor >= GRAY_WAIT_MS && now - lastReloadMs >= GRAY_RELOAD_GAP_MS) {
+            lastReloadMs = now
+            netErrorAtMs = -1L
+            lastProgressMs = now
+            graySinceMs = -1L
+            latestState = null
             webView?.loadUrl(GAME_URL)
         }
 
         val problem: String? = when {
             state?.outro == true -> "Conta aberta em outro lugar"
             dropping && dropFor >= RECONNECT_WAIT_MS -> "Conexão caiu"
-            !dropping && gray -> "Fora da caça"
+            // Só avisa se continuar fora da caça mesmo depois do F5.
+            !dropping && gray && grayFor >= GRAY_ALERT_MS -> "Fora da caça"
             !dropping && now - lastProgressMs >= STALL_MS -> "Sem progresso há 3 min"
             else -> null
         }
@@ -354,6 +378,11 @@ class KeepAliveService : Service() {
         const val RELOAD_GAP_MS = 180_000L
         const val STALL_MS = 180_000L
         const val ALERT_REPEAT_MS = 600_000L
+
+        // Fora da caça: espera 60s e dá F5; no máximo um F5 a cada 5 min; avisa se passar de 2 min.
+        const val GRAY_WAIT_MS = 60_000L
+        const val GRAY_RELOAD_GAP_MS = 300_000L
+        const val GRAY_ALERT_MS = 120_000L
 
         private const val CHANNEL_ID = "pokeidle_keepalive"
         private const val ALERT_CHANNEL_ID = "pokeidle_alerts"
