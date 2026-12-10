@@ -2,36 +2,71 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".PokeApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
         android:label="Poke Idle Keeper"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- Cada conta roda num processo próprio, com a sua pasta de navegador. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <activity
             android:name=".Conta1Activity"
-            android:process=":conta1"
             android:exported="false"
+            android:process=":conta1"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".Conta2Activity"
-            android:process=":conta2"
             android:exported="false"
+            android:process=":conta2"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
-    </application>
+        <service
+            android:name=".Conta1Service"
+            android:exported="false"
+            android:process=":conta1"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Manter o jogo aberto em segundo plano" />
+        </service>
 
+        <service
+            android:name=".Conta2Service"
+            android:exported="false"
+            android:process=":conta2"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Manter o jogo aberto em segundo plano" />
+        </service>
+
+        <receiver
+            android:name=".ControlReceiver"
+            android:exported="false" />
+
+    </application>
 </manifest>
