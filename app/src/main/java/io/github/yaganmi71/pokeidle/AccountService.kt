@@ -594,7 +594,7 @@ open class AccountService : Service() {
         var alive = false
 
         const val GAME_URL = "https://pokeidle.io/app"
-        const val UPDATE_MS = 10_000L
+        const val UPDATE_MS = 20_000L
         const val STATE_MAX_AGE_MS = 30_000L
         const val PEER_MAX_AGE_MS = 40_000L
         const val RELOAD_GAP_MS = 180_000L
