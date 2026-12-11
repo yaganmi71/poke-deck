@@ -152,7 +152,7 @@ open class AccountService : Service() {
                     val target = i.getIntExtra("slot", 0)
                     when (i.getStringExtra("cmd")) {
                         "stop_all" -> shutdown(kill = true, wipe = false)
-                        "stop_slot" -> if (target == slot) shutdown(kill = false, wipe = false)
+                        "stop_slot" -> if (target == slot) shutdown(kill = true, wipe = false)
                     }
                 }
             }
