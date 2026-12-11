@@ -52,7 +52,7 @@ class MainActivity : Activity() {
     private val refresher = object : Runnable {
         override fun run() {
             render()
-            handler.postDelayed(this, 5000L)
+            handler.postDelayed(this, 15000L)
         }
     }
 
@@ -112,7 +112,7 @@ class MainActivity : Activity() {
         registered = true
         Ipc.ping(this)
         render()
-        handler.postDelayed(refresher, 5000L)
+        handler.postDelayed(refresher, 15000L)
     }
 
     override fun onStop() {
