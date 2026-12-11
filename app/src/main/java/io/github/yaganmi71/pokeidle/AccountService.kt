@@ -480,7 +480,7 @@ open class AccountService : Service() {
         val (title, text) = notifContent()
         val now = SystemClock.elapsedRealtime()
         val key = "$title|$text"
-        if (!force && key == lastNotifKey && now - lastNotifAtMs < 60_000L) return
+        if (!force && key == lastNotifKey) return
         lastNotifKey = key
         lastNotifAtMs = now
         nm.notify(NOTIF_ID, buildNotification(title, text))
