@@ -37,4 +37,6 @@ Licença: GPL 3.0 (veja o arquivo LICENSE).
 
 Copyright (C) 2026 yaganmi71
 
+Contato: yaganmi71.semester810@passinbox.com
+
 Este aplicativo é um projeto pessoal e independente. Não tem nenhum vínculo com Pokeidle.
