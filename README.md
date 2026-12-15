@@ -43,8 +43,8 @@ Este aplicativo é um projeto pessoal e independente. Não tem nenhum vínculo c
 
 ## Aviso sobre os termos de uso
 
-Este aplicativo foi feito com base nos Termos de Uso e Privacidade do Pokéidle, que permitem automação dentro das regras do jogo, com limite de 4 contas por pessoa. O app usa no máximo 2 contas.
+Este aplicativo foi feito com base nos Termos de Uso e Privacidade do Pokéidle, versão de 15/12/2026, que permitem automação dentro das regras do jogo, inclusive a extensão oficial, com limite de 4 contas por pessoa. O app usa no máximo 2 contas e não usa VPN, proxy nem qualquer ferramenta para ocultar o IP.
 
 Os termos podem mudar a qualquer momento. Se mudarem e deixarem de permitir este tipo de app, ele pode deixar de ser permitido.
 
-**Use por sua conta e risco.** O autor não se responsabiliza por contas banidas, bloqueadas, perda de progresso ou qualquer outro prejuízo causado pelo uso deste aplicativo.
+**Use por sua conta e risco.** O autor não se responsabiliza por contas banidas, bloqueadas, suspensas, perda de progresso ou qualquer outro prejuízo causado pelo uso deste aplicativo.
