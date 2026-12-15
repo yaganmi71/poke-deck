@@ -40,3 +40,11 @@ Copyright (C) 2026 yaganmi71
 Contato: yaganmi71.semester810@passinbox.com
 
 Este aplicativo é um projeto pessoal e independente. Não tem nenhum vínculo com Pokeidle.
+
+## Aviso sobre os termos de uso
+
+Este aplicativo foi feito com base nos Termos de Uso e Privacidade do Pokéidle, que permitem automação dentro das regras do jogo, com limite de 4 contas por pessoa. O app usa no máximo 2 contas.
+
+Os termos podem mudar a qualquer momento. Se mudarem e deixarem de permitir este tipo de app, ele pode deixar de ser permitido.
+
+**Use por sua conta e risco.** O autor não se responsabiliza por contas banidas, bloqueadas, perda de progresso ou qualquer outro prejuízo causado pelo uso deste aplicativo.
